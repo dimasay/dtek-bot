@@ -98,37 +98,43 @@ def draw_bolt(d, cx, cy, size, fill, crossed):
         d.line([p1, p2], fill=fill, width=int(2.1 * k))
 
 
-def make_cell(status, w, h, S):
+HALVES = {"yes": ("on", "on"), "no": ("off", "off"), "first": ("off", "on"), "second": ("on", "off"),
+          "maybe": ("maybe", "maybe"), "mfirst": ("maybe", "on"), "msecond": ("on", "maybe")}
+FILLS = {"off": GRAY, "maybe": "#f4e7a9", "add": "#8ec1f5", "rem": "#f2a0a0"}
 
-    def layer(kind):
-        if kind == "off":
-            im, bg = Image.new("RGB", (w, h), GRAY), None
-            draw_bolt(ImageDraw.Draw(im), w / 2, h / 2, 72 * S, NAVY, True)
-        elif kind == "maybe":
-            im = Image.new("RGB", (w, h), "#f4e7a9")
-            draw_bolt(ImageDraw.Draw(im), w / 2, h / 2, 72 * S, NAVY, True)
-        elif kind == "on":
-            im = Image.new("RGB", (w, h), "white")
-            draw_bolt(ImageDraw.Draw(im), w / 2, h / 2, 72 * S, "#f7d340", False)
+
+def slot_halves(day_slots, hour):
+    return HALVES.get(day_slots.get(str(hour + 1), "yes"), ("on", "on"))
+
+
+def diff_halves(new, old):
+    out = []
+    for n, o in zip(new, old):
+        n_out, o_out = n in ("off", "maybe"), o in ("off", "maybe")
+        out.append("add" if n_out and not o_out else "rem" if o_out and not n_out else n)
+    return tuple(out)
+
+
+def make_cell(top, bottom, w, h, S):
+
+    def layer(kind, partial):
+        im = Image.new("RGB", (w, h), FILLS.get(kind, "white"))
+        d = ImageDraw.Draw(im)
+        if kind == "on":
+            if partial:
+                draw_bolt(d, w / 2, h / 2, 72 * S, "#f7d340", False)
         else:
-            im = Image.new("RGB", (w, h), "white")
+            draw_bolt(d, w / 2, h / 2, 72 * S, NAVY, True)
         return im
 
-    if status == "no":
-        return layer("off")
-    if status == "maybe":
-        return layer("maybe")
-    halves = {"first": ("off", "on"), "second": ("on", "off"),
-              "mfirst": ("maybe", "on"), "msecond": ("on", "maybe")}
-    if status in halves:
-        top, bottom = halves[status]
-        out = layer(top)
-        out.paste(layer(bottom).crop((0, h // 2, w, h)), (0, h // 2))
-        return out
-    return layer("none")
+    partial = top != bottom
+    out = layer(top, partial)
+    if partial:
+        out.paste(layer(bottom, True).crop((0, h // 2, w, h)), (0, h // 2))
+    return out
 
 
-def render(day_slots, upd):
+def render(day_slots, upd, prev=None):
 
     S, W, H = 2, 1331, 1530
     img = Image.new("RGB", (W * S, H * S), "white")
@@ -152,9 +158,11 @@ def render(day_slots, upd):
         for r in range(12):
             h = col * 12 + r
             top, bot = int((HEAD + r * ROW) * S), int((HEAD + (r + 1) * ROW) * S)
-            st = day_slots.get(str(h + 1), "yes")
-            if st != "yes":
-                tl.paste(make_cell(st, (TW - C1) * S, bot - top, S), (C1 * S, top))
+            halves = slot_halves(day_slots, h)
+            if prev is not None:
+                halves = diff_halves(halves, slot_halves(prev, h))
+            if halves != ("on", "on"):
+                tl.paste(make_cell(halves[0], halves[1], (TW - C1) * S, bot - top, S), (C1 * S, top))
         for r in range(13):
             y = int((HEAD + (r - 1) * ROW) * S) if r else int(HEAD * S)
             td.line([0, y, TW * S, y], fill=BORDER, width=3 * S)
@@ -198,6 +206,16 @@ def send_text(text):
                   data={"chat_id": CHAT_ID, "text": text}, timeout=30)
 
 
+def digest(v):
+    return hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()
+
+
+def unchanged(old_value, new_value):
+    if isinstance(old_value, dict):
+        return old_value == new_value
+    return old_value == digest(new_value)
+
+
 def check():
     state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
     fact, group = fetch_fact(GROUP or state.get("group"))
@@ -207,22 +225,30 @@ def check():
 
     num = group.replace("GPV", "")
     upd = fact.get("updateFact") or fact.get("update") or "?"
-    hashes = {ts: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for ts, v in days.items()}
-
     old = state.get("days", {})
-    new_state = {ts: h for ts, h in old.items() if ts in hashes}
+    new_state = {ts: v for ts, v in old.items() if ts in days}
+
+    def save():
+        json.dump({"days": new_state, "group": group}, open(STATE_FILE, "w"))
 
     for ts in sorted(days, key=int):
-        if old.get(ts) == hashes[ts]:
+        if ts in old and unchanged(old[ts], days[ts]):
+            new_state[ts] = days[ts]
             continue
         date = datetime.fromtimestamp(int(ts), ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y")
-        head = f"Графік на {date} змінився" if ts in old else f"З'явився графік на {date}"
-        send_photo(render(days[ts], upd), f"{head}. Група {num}, {STREET}, {HOUSE}")
-        new_state[ts] = hashes[ts]
-        json.dump({"days": new_state, "group": group}, open(STATE_FILE, "w"))
+        prev = old.get(ts) if isinstance(old.get(ts), dict) else None
+        if ts in old:
+            head = f"Графік на {date} змінився"
+            if prev is not None:
+                head += "\n🟦 додано відключення  🟥 прибрано відключення"
+        else:
+            head = f"З'явився графік на {date}"
+        send_photo(render(days[ts], upd, prev), f"{head}\nГрупа {num}, {STREET}, {HOUSE}")
+        new_state[ts] = days[ts]
+        save()
         logging.info("отправлен %s", date)
 
-    json.dump({"days": new_state, "group": group}, open(STATE_FILE, "w"))
+    save()
     logging.info("готово (update=%s)", upd)
 
 
