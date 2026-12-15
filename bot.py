@@ -164,7 +164,8 @@ def send_photo(buf, caption):
     r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
                       data={"chat_id": CHAT_ID, "caption": caption},
                       files={"photo": ("schedule.png", buf)}, timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"Telegram {r.status_code}: {r.text[:300]}")
 
 
 def send_text(text):
@@ -201,7 +202,18 @@ def check():
 
 if __name__ == "__main__":
     if os.environ.get("ONCE"):  # режим для GitHub Actions: одна проверка и выход
-        check()
+        try:
+            check()
+            if os.path.exists("last_error.txt"):
+                os.remove("last_error.txt")
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"
+            for k in ("BOT_TOKEN", "CHAT_ID", "CITY", "STREET", "HOUSE"):
+                if os.environ.get(k):
+                    msg = msg.replace(os.environ[k], "***")
+            open("last_error.txt", "w").write(msg[:1500])
+            print(msg)
+            raise SystemExit(1)
         raise SystemExit
     while True:
         try:
