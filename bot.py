@@ -19,8 +19,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
 
 def resolve_group(page):
-
-    res = page.evaluate("""async ([city, street, house]) => {
+    text = page.evaluate("""async ([city, street]) => {
         const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
         const body = new URLSearchParams();
         body.append('method', 'getHomeNum');
@@ -28,29 +27,46 @@ def resolve_group(page):
         body.append('data[1][name]', 'street'); body.append('data[1][value]', street);
         const r = await fetch('/ua/ajax', {method: 'POST', body,
             headers: {'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': token}});
-        return await r.json();
-    }""", [CITY, STREET, HOUSE])
+        return await r.text();
+    }""", [CITY, STREET])
+    try:
+        res = json.loads(text)
+    except ValueError:
+        raise RuntimeError("сайт вернул не JSON при определении группы")
     house = (res.get("data") or {}).get(HOUSE)
     if not house or not house.get("sub_type_reason"):
         raise RuntimeError("Не удалось определить группу по адресу из секретов CITY/STREET/HOUSE. "
-                           f"Ответ сайта: {str(res)[:300]}. Задай GROUP вручную.")
+                           f"Ответ сайта: {str(res)[:300]}")
     return house["sub_type_reason"][0]
 
 
-def fetch_fact():
-
+def fetch_once(known_group):
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
-        page = browser.new_page(locale="uk-UA")
-        page.goto(URL, wait_until="networkidle", timeout=60000)
-        html = page.content()
-        group = GROUP or resolve_group(page)
-        browser.close()
+        try:
+            page = browser.new_page(locale="uk-UA")
+            page.goto(URL, wait_until="networkidle", timeout=60000)
+            html = page.content()
+            group = known_group or resolve_group(page)
+        finally:
+            browser.close()
     m = re.search(r"DisconSchedule\.fact\s*=\s*", html)
     if not m:
         raise RuntimeError("DisconSchedule.fact не найден (возможно, блокировка/смена верстки)")
     obj, _ = json.JSONDecoder().raw_decode(html[m.end():])
     return obj, group
+
+
+def fetch_fact(known_group):
+    last = None
+    for attempt in range(3):
+        try:
+            return fetch_once(known_group)
+        except Exception as e:
+            last = e
+            logging.warning("попытка %d не удалась: %s", attempt + 1, e)
+            time.sleep(5 * (attempt + 1))
+    raise last
 
 
 FONT_BOLD = ["/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
@@ -183,7 +199,8 @@ def send_text(text):
 
 
 def check():
-    fact, group = fetch_fact()
+    state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
+    fact, group = fetch_fact(GROUP or state.get("group"))
     days = {ts: groups[group] for ts, groups in fact["data"].items() if group in groups}
     if not days:
         raise RuntimeError(f"Группа {group} не найдена. Есть: {list(next(iter(fact['data'].values())).keys())}")
@@ -192,7 +209,7 @@ def check():
     upd = fact.get("updateFact") or fact.get("update") or "?"
     hashes = {ts: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for ts, v in days.items()}
 
-    old = json.load(open(STATE_FILE)).get("days", {}) if os.path.exists(STATE_FILE) else {}
+    old = state.get("days", {})
     new_state = {ts: h for ts, h in old.items() if ts in hashes}
 
     for ts in sorted(days, key=int):
@@ -202,10 +219,10 @@ def check():
         head = f"Графік на {date} змінився" if ts in old else f"З'явився графік на {date}"
         send_photo(render(days[ts], upd), f"{head}. Група {num}, {STREET}, {HOUSE}")
         new_state[ts] = hashes[ts]
-        json.dump({"days": new_state}, open(STATE_FILE, "w"))
+        json.dump({"days": new_state, "group": group}, open(STATE_FILE, "w"))
         logging.info("отправлен %s", date)
 
-    json.dump({"days": new_state}, open(STATE_FILE, "w"))
+    json.dump({"days": new_state, "group": group}, open(STATE_FILE, "w"))
     logging.info("готово (update=%s)", upd)
 
 
