@@ -6,8 +6,8 @@ from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-CHAT_ID = os.environ["CHAT_ID"]          # id группы, обычно отрицательный: -100...
-GROUP = os.environ.get("GROUP", "")  # если пусто, определим по адресу
+CHAT_ID = os.environ["CHAT_ID"]
+GROUP = os.environ.get("GROUP", "")
 CITY = os.environ["CITY"]
 STREET = os.environ["STREET"]
 HOUSE = os.environ["HOUSE"]
@@ -19,7 +19,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
 
 def resolve_group(page):
-    """Спрашиваем у сайта группу по адресу (тот же ajax, что дергает форма на странице)."""
+
     res = page.evaluate("""async ([city, street, house]) => {
         const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
         const body = new URLSearchParams();
@@ -38,7 +38,7 @@ def resolve_group(page):
 
 
 def fetch_fact():
-    """Открываем страницу браузером, достаём DisconSchedule.fact и (если нужно) группу по адресу."""
+
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(locale="uk-UA")
@@ -69,7 +69,7 @@ def font(size, bold=False):
 
 
 NAVY, GRAY, BORDER = "#1b2540", "#d3d3d3", "#c6c6c6"
-BOLT = [(7, 2), (7, 13), (10, 13), (10, 22), (17, 10), (13, 10), (17, 2)]  # сетка 24x24
+BOLT = [(7, 2), (7, 13), (10, 13), (10, 22), (17, 10), (13, 10), (17, 2)]
 
 
 def draw_bolt(d, cx, cy, size, fill, crossed):
@@ -83,7 +83,7 @@ def draw_bolt(d, cx, cy, size, fill, crossed):
 
 
 def make_cell(status, w, h, S):
-    """Ячейка статуса. Половинки часа: иконка рисуется на всю ячейку и обрезается по половине."""
+
     def layer(kind):
         if kind == "off":
             im, bg = Image.new("RGB", (w, h), GRAY), None
@@ -113,12 +113,12 @@ def make_cell(status, w, h, S):
 
 
 def render(day_slots, upd):
-    """Копия вида таблицы на сайте ДТЭК: 2 колонки по 12 часов."""
+
     S, W, H = 2, 1331, 1530
     img = Image.new("RGB", (W * S, H * S), "white")
     d = ImageDraw.Draw(img)
 
-    # шапка: иконка ! и две строки текста
+
     d.ellipse([52 * S, 35 * S, 98 * S, 81 * S], outline="#5d6773", width=4 * S)
     d.text((75 * S, 59 * S), "!", font=font(34 * S, True), fill="#5d6773", anchor="mm")
     line1 = "Дата та час останнього оновлення інформації на графіку:"
@@ -139,7 +139,7 @@ def render(day_slots, upd):
             st = day_slots.get(str(h + 1), "yes")
             if st != "yes":
                 tl.paste(make_cell(st, (TW - C1) * S, bot - top, S), (C1 * S, top))
-        for r in range(13):  # горизонтальные линии
+        for r in range(13):
             y = int((HEAD + (r - 1) * ROW) * S) if r else int(HEAD * S)
             td.line([0, y, TW * S, y], fill=BORDER, width=3 * S)
         td.line([C1 * S, 0, C1 * S, TH * S], fill=BORDER, width=3 * S)
@@ -169,7 +169,7 @@ def send_photo(buf, caption):
                           files={"photo": ("schedule.png", buf)}, timeout=30)
         if r.ok:
             return
-        # группа стала супергруппой: Telegram отдаёт новый id, пробуем с ним
+
         mig = (r.json().get("parameters") or {}).get("migrate_to_chat_id") if r.status_code == 400 else None
         if mig and attempt == 0:
             CHAT_ID = str(mig)
@@ -193,16 +193,16 @@ def check():
     hashes = {ts: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for ts, v in days.items()}
 
     old = json.load(open(STATE_FILE)).get("days", {}) if os.path.exists(STATE_FILE) else {}
-    new_state = {ts: h for ts, h in old.items() if ts in hashes}  # забываем даты, которых уже нет на сайте
+    new_state = {ts: h for ts, h in old.items() if ts in hashes}
 
     for ts in sorted(days, key=int):
         if old.get(ts) == hashes[ts]:
-            continue  # график этого дня не менялся
+            continue
         date = datetime.fromtimestamp(int(ts), ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y")
         head = f"Графік на {date} змінився" if ts in old else f"З'явився графік на {date}"
         send_photo(render(days[ts], upd), f"{head}. Група {num}, {STREET}, {HOUSE}")
         new_state[ts] = hashes[ts]
-        json.dump({"days": new_state}, open(STATE_FILE, "w"))  # сохраняем после каждой отправки
+        json.dump({"days": new_state}, open(STATE_FILE, "w"))
         logging.info("отправлен %s", date)
 
     json.dump({"days": new_state}, open(STATE_FILE, "w"))
@@ -210,7 +210,7 @@ def check():
 
 
 if __name__ == "__main__":
-    if os.environ.get("ONCE"):  # режим для GitHub Actions: одна проверка и выход
+    if os.environ.get("ONCE"):
         try:
             check()
             if os.path.exists("last_error.txt"):

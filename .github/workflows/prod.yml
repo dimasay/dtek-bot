@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # чтобы коммитить state.json
+  contents: write
 
 concurrency:
   group: prod
@@ -35,7 +35,6 @@ jobs:
           CITY: ${{ secrets.CITY }}
           STREET: ${{ secrets.STREET }}
           HOUSE: ${{ secrets.HOUSE }}
-          # GROUP: "GPV1.1"   # раскомментируй, если автоопределение по адресу не сработает
         run: python bot.py
 
       - name: Save state
