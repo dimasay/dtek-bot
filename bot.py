@@ -161,10 +161,19 @@ def render(day_slots, upd):
 
 
 def send_photo(buf, caption):
-    r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
-                      data={"chat_id": CHAT_ID, "caption": caption},
-                      files={"photo": ("schedule.png", buf)}, timeout=30)
-    if not r.ok:
+    global CHAT_ID
+    for attempt in range(2):
+        buf.seek(0)
+        r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto",
+                          data={"chat_id": CHAT_ID, "caption": caption},
+                          files={"photo": ("schedule.png", buf)}, timeout=30)
+        if r.ok:
+            return
+        # группа стала супергруппой: Telegram отдаёт новый id, пробуем с ним
+        mig = (r.json().get("parameters") or {}).get("migrate_to_chat_id") if r.status_code == 400 else None
+        if mig and attempt == 0:
+            CHAT_ID = str(mig)
+            continue
         raise RuntimeError(f"Telegram {r.status_code}: {r.text[:300]}")
 
 
@@ -209,7 +218,7 @@ if __name__ == "__main__":
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             for k in ("BOT_TOKEN", "CHAT_ID", "CITY", "STREET", "HOUSE"):
-                if os.environ.get(k):
+                if len(os.environ.get(k, "")) >= 4:
                     msg = msg.replace(os.environ[k], "***")
             open("last_error.txt", "w").write(msg[:1500])
             print(msg)
