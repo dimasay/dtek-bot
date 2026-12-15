@@ -240,7 +240,7 @@ def check():
         if ts in old:
             head = f"Графік на {date} змінився"
             if prev is not None:
-                head += "\n🟦 додано відключення  🟥 прибрано відключення"
+                head += "\n🟦 додано відключення\n🟥 прибрано відключення"
         else:
             head = f"З'явився графік на {date}"
         send_photo(render(days[ts], upd, prev), f"{head}\nГрупа {num}, {STREET}, {HOUSE}")
