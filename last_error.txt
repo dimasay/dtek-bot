@@ -1,1 +1,1 @@
-RuntimeError: DisconSchedule.fact не найден (возможно, блокировка/смена верстки)
+RuntimeError: DisconSchedule.fact не найден (размер страницы 289, заголовок '403 Forbidden')
