@@ -14,7 +14,7 @@ HOUSE = os.environ["HOUSE"]
 INTERVAL = 20 * 60
 URL = "https://www.dtek-oem.com.ua/ua/shutdowns"
 STATE_FILE = "state.json"
-FAILS_BEFORE_ALERT = 3
+FETCH_ATTEMPTS = 6
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
@@ -61,13 +61,13 @@ def fetch_once(known_group):
 
 def fetch_fact(known_group):
     last = None
-    for attempt in range(3):
+    for attempt in range(FETCH_ATTEMPTS):
         try:
             return fetch_once(known_group)
         except Exception as e:
             last = e
-            logging.warning("попытка %d не удалась: %s", attempt + 1, e)
-            time.sleep(5 * (attempt + 1))
+            logging.warning("попытка %d из %d не удалась: %s", attempt + 1, FETCH_ATTEMPTS, e)
+            time.sleep(15 * (attempt + 1))
     raise last
 
 
@@ -267,10 +267,7 @@ if __name__ == "__main__":
                     msg = msg.replace(os.environ[k], "***")
             open("last_error.txt", "w").write(msg[:1500])
             print(msg)
-            state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
-            state["fails"] = state.get("fails", 0) + 1
-            json.dump(state, open(STATE_FILE, "w"))
-            raise SystemExit(1 if state["fails"] >= FAILS_BEFORE_ALERT else 0)
+            raise SystemExit(1)
         raise SystemExit
     while True:
         try:
