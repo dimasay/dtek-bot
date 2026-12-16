@@ -67,7 +67,8 @@ def fetch_fact(known_group):
         except Exception as e:
             last = e
             logging.warning("попытка %d из %d не удалась: %s", attempt + 1, FETCH_ATTEMPTS, e)
-            time.sleep(15 * (attempt + 1))
+            if attempt < FETCH_ATTEMPTS - 1:
+                time.sleep(15 * (attempt + 1))
     raise last
 
 
