@@ -14,6 +14,7 @@ HOUSE = os.environ["HOUSE"]
 INTERVAL = 20 * 60
 URL = "https://www.dtek-oem.com.ua/ua/shutdowns"
 STATE_FILE = "state.json"
+FAILS_BEFORE_ALERT = 3
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
@@ -47,12 +48,13 @@ def fetch_once(known_group):
             page = browser.new_page(locale="uk-UA")
             page.goto(URL, wait_until="networkidle", timeout=60000)
             html = page.content()
+            title = page.title()
             group = known_group or resolve_group(page)
         finally:
             browser.close()
     m = re.search(r"DisconSchedule\.fact\s*=\s*", html)
     if not m:
-        raise RuntimeError("DisconSchedule.fact не найден (возможно, блокировка/смена верстки)")
+        raise RuntimeError(f"DisconSchedule.fact не найден (размер страницы {len(html)}, заголовок {title!r})")
     obj, _ = json.JSONDecoder().raw_decode(html[m.end():])
     return obj, group
 
@@ -265,7 +267,10 @@ if __name__ == "__main__":
                     msg = msg.replace(os.environ[k], "***")
             open("last_error.txt", "w").write(msg[:1500])
             print(msg)
-            raise SystemExit(1)
+            state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
+            state["fails"] = state.get("fails", 0) + 1
+            json.dump(state, open(STATE_FILE, "w"))
+            raise SystemExit(1 if state["fails"] >= FAILS_BEFORE_ALERT else 0)
         raise SystemExit
     while True:
         try:
