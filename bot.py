@@ -41,21 +41,32 @@ def resolve_group(page):
     return house["sub_type_reason"][0]
 
 
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
 def fetch_once(known_group):
     with sync_playwright() as p:
-        browser = p.chromium.launch(channel="chrome", headless=True)
+        browser = p.chromium.launch(channel="chrome", headless=True,
+                                    args=["--disable-blink-features=AutomationControlled"])
         try:
-            page = browser.new_page(locale="uk-UA")
-            page.goto(URL, wait_until="networkidle", timeout=60000)
+            context = browser.new_context(locale="uk-UA", user_agent=UA, viewport={"width": 1366, "height": 900})
+            page = context.new_page()
+            page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+            try:
+                page.wait_for_function("typeof DisconSchedule !== 'undefined' && !!DisconSchedule.fact", timeout=45000)
+            except Exception:
+                pass
             html = page.content()
             title = page.title()
+            obj = page.evaluate("typeof DisconSchedule !== 'undefined' ? DisconSchedule.fact : null")
+            if not obj:
+                head = re.sub(r"\s+", " ", html[:300])
+                raise RuntimeError(f"DisconSchedule.fact не найден (размер страницы {len(html)}, "
+                                   f"заголовок {title!r}, начало: {head})")
             group = known_group or resolve_group(page)
         finally:
             browser.close()
-    m = re.search(r"DisconSchedule\.fact\s*=\s*", html)
-    if not m:
-        raise RuntimeError(f"DisconSchedule.fact не найден (размер страницы {len(html)}, заголовок {title!r})")
-    obj, _ = json.JSONDecoder().raw_decode(html[m.end():])
     return obj, group
 
 
